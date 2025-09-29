@@ -11,8 +11,7 @@ app.use(cors());
 
 const clientId = "1000.VEPAX9T8TKDWJZZD95XT6NN52PRPQY";
 const clientSecret = "acca291b89430180ced19660cd28ad8ce1e4bec6e8";
-const refreshToken =
-  "1000.465100d543b8d9471507bdf0b0263414.608f3f3817d11b09f142fd29810cca6f";
+const refreshToken = "1000.465100d543b8d9471507bdf0b0263414.608f3f3817d11b09f142fd29810cca6f";
 
 let cachedAccessToken = null;
 let accessTokenExpiry = null;
@@ -94,49 +93,23 @@ async function fetchAllUsers(accessToken) {
   return allUsers;
 }
 
-async function fetchUsersByIds(accessToken, ids) {
-  const users = [];
-  for (const id of ids) {
-    try {
-      const response = await limiter.schedule(() =>
-        axios.get(`https://desk.zoho.com/api/v1/users/${id}`, {
-          headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
-        })
-      );
-      users.push(response.data);
-    } catch (err) {
-      console.warn(`Could not fetch user ID ${id}:`, err.message);
-    }
-  }
-  return users;
-}
-
 const statusMap = {
   open: "open",
   "on hold": "hold",
   hold: "hold",
   closed: "closed",
   "in progress": "inProgress",
-  unassigned: "unassigned",
-  "": "unassigned",
 };
 
 app.get("/api/zoho-assignees-with-ticket-counts", async (req, res) => {
   try {
     const { departmentId, agentId } = req.query;
-    const accessToken = await getAccessToken();
+    console.log(`API called with deptId=${departmentId}, agentId=${agentId}`);
 
-    let users = await fetchAllUsers(accessToken);
+    const accessToken = await getAccessToken();
     const tickets = await fetchAllTickets(accessToken, departmentId, agentId);
 
-    const allAssigneeIds = new Set(tickets.map((t) => t.assigneeId).filter(Boolean));
-    const knownUserIds = new Set(users.map((u) => u.id));
-
-    const missingUserIds = Array.from(allAssigneeIds).filter((id) => !knownUserIds.has(id));
-    if (missingUserIds.length > 0) {
-      const missingUsers = await fetchUsersByIds(accessToken, missingUserIds);
-      users = users.concat(missingUsers);
-    }
+    const users = await fetchAllUsers(accessToken);
 
     const ticketStatusCountMap = {};
     users.forEach((user) => {
@@ -145,14 +118,27 @@ app.get("/api/zoho-assignees-with-ticket-counts", async (req, res) => {
         closed: 0,
         hold: 0,
         escalated: 0,
-        unassigned: 0,  // Will not be used but kept for consistency
+        unassigned: 0,
         inProgress: 0,
       };
     });
 
-    tickets.forEach((ticket) => {
-      const assigneeId = (ticket.assigneeId || ticket.assigneeId == "None") ? ticket.assigneeId : "unassigned";
+    ticketStatusCountMap["unassigned"] = {
+      open: 0,
+      closed: 0,
+      hold: 0,
+      escalated: 0,
+      unassigned: 0,
+      inProgress: 0,
+    };
 
+    tickets.forEach((ticket) => {
+      const assigneeRaw = (ticket.assigneeId || "").toString().toLowerCase();
+      const isUnassignedAssignee = !assigneeRaw || assigneeRaw === "none" || assigneeRaw === "null";
+      if (isUnassignedAssignee) {
+    console.log(`Ticket Number: ${ticket.ticketNumber} Assignee: '${ticket.assigneeId}' (normalized: '${assigneeRaw}'), IsUnassigned: true, Status: ${ticket.status || "Unknown"}`);
+  }
+      const assigneeId = isUnassignedAssignee ? "unassigned" : ticket.assigneeId;
 
       if (!ticketStatusCountMap[assigneeId]) {
         ticketStatusCountMap[assigneeId] = {
@@ -166,13 +152,10 @@ app.get("/api/zoho-assignees-with-ticket-counts", async (req, res) => {
       }
 
       const rawStatus = (ticket.status || "").toLowerCase();
-      const normalizedStatus = statusMap[rawStatus] || "unassigned";
+      const normalizedStatus = statusMap[rawStatus] || "open";
 
-      const isEscalated = ticket.isEscalated === true || String(ticket.escalated).toLowerCase() === "true";
-
-      // Map unassigned status tickets into escalated
-      if (normalizedStatus === "unassigned" || isEscalated) {
-        ticketStatusCountMap[assigneeId].escalated++;
+      if (isUnassignedAssignee) {
+        ticketStatusCountMap["unassigned"].unassigned++;
       } else if (normalizedStatus === "open") {
         ticketStatusCountMap[assigneeId].open++;
       } else if (normalizedStatus === "hold") {
@@ -184,10 +167,14 @@ app.get("/api/zoho-assignees-with-ticket-counts", async (req, res) => {
       }
     });
 
-    // Filter out any unassigned key if present (optional)
-    // And only map users who are actual users (no unassigned member)
+    users.push({
+      id: "unassigned",
+      fullName: "Unassigned",
+      displayName: "Unassigned",
+    });
+
     const members = users
-      .filter((user) => user.id in ticketStatusCountMap && user.id !== "unassigned")
+      .filter((user) => user.id in ticketStatusCountMap)
       .map((user) => {
         let name = "Unknown";
         if (user.firstName && user.lastName) name = `${user.firstName} ${user.lastName}`;
@@ -202,6 +189,13 @@ app.get("/api/zoho-assignees-with-ticket-counts", async (req, res) => {
           tickets: ticketStatusCountMap[user.id],
         };
       });
+
+    console.log("Returning members:", JSON.stringify(members, null, 2));
+    console.log("STATUS COUNTS:");
+Object.entries(ticketStatusCountMap).forEach(([assignee, counts]) => {
+  console.log(`Assignee: ${assignee}, Counts:`, counts);
+});
+
 
     res.json(members);
   } catch (error) {

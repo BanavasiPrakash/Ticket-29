@@ -210,14 +210,11 @@ function TicketDashboard() {
     for (let i = start; i < end; i++) {
       const [candidate, counts] = sortedFilteredCandidates[i];
 
-      // If "total" selected and other statuses selected, show sum of selected statuses counts only, hide others
       const totalSelected = selectedStatusKeys.includes("total");
       const selectedStatusesExcludingTotal = selectedStatusKeys.filter(k => k !== "total");
 
-      // Sum of selected status counts for this candidate when total selected with some statuses
       const sumSelectedStatuses = selectedStatusesExcludingTotal.reduce((sum, key) => sum + (counts[key] || 0), 0);
 
-      // Boolean to determine if showing individual status breakdown or sum for 'total' + statuses
       const showSumOnly = totalSelected && selectedStatusesExcludingTotal.length > 0;
 
       cells.push(
@@ -231,8 +228,7 @@ function TicketDashboard() {
             {showSumOnly ? (
               <div className="count-box total">{sumSelectedStatuses}</div>
             ) : (
-              // When not showing sumOnly, show individual counts if any status selected; else show total sum
-              (selectedStatusesExcludingTotal.length > 0 ? (
+              selectedStatusesExcludingTotal.length > 0 ? (
                 <>
                   {selectedStatusKeys.includes("open") && <div className="count-box open">{counts.open}</div>}
                   {selectedStatusKeys.includes("hold") && <div className="count-box hold">{counts.hold}</div>}
@@ -244,7 +240,7 @@ function TicketDashboard() {
                 <div className="count-box total">
                   {counts.open + counts.hold + counts.escalated + counts.unassigned + counts.inProgress}
                 </div>
-              ))
+              )
             )}
           </div>
         </div>
@@ -253,7 +249,6 @@ function TicketDashboard() {
     setGridCells(cells);
   }, [filteredCandidates, currentPage, sortOrder, selectedStatusKeys]);
 
-  // Show TOTAL only when "total" is selected explicitly by user
   const showLegendTotal = selectedStatuses.some(s => s.value === "total");
 
   return (
